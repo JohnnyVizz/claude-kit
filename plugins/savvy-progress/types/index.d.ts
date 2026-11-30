@@ -38,6 +38,8 @@ export type AgentRun = {
   stepDone?: number
   stepTotal?: number
   stepNote?: string
+  /** The agent definition's own `color` (frontmatter), as a hex; absent for savvy tiers and agents without one. */
+  color?: string
 }
 
 export type Panel = {

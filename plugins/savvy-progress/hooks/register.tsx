@@ -367,6 +367,63 @@ const TIER_COLOR: Record<string, string> = {
 // What each savvy tier runs on, for planned tasks that have no run yet.
 const colorOf = (tier: string): string => TIER_COLOR[tier] ?? '#888780'
 
+// An agent definition's own `color:` (Claude Code's named colors), for agents outside the savvy tiers.
+const AGENT_COLOR: Record<string, string> = {
+  red: '#E24B4A',
+  orange: '#D85A30',
+  yellow: '#BA7517',
+  green: '#1D9E75',
+  cyan: '#1D9AAA',
+  blue: '#378ADD',
+  purple: '#7F77DD',
+  pink: '#D4537E',
+}
+
+// The row's color: the definition's own when it has one, else the tier's.
+const runColor = (a: AgentRun): string => a.color ?? colorOf(tierOf(a.type))
+
+const frontColor = (text: string): string | undefined => {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? ''
+  const name = /^color:\s*["']?([A-Za-z]+)/m.exec(front)?.[1]?.toLowerCase()
+  return name ? AGENT_COLOR[name] : undefined
+}
+
+// Where a definition can live: `plugin:name` in that plugin's installed `agents/`, a bare
+// name in the project's or the user's `.claude/agents/`. Resolved once per type.
+const agentColors = new Map<string, string | undefined>()
+const agentColor = async ($: EngineInterface, type: string): Promise<string | undefined> => {
+  if (!type || type.startsWith('savvy-') || type.includes(':savvy-')) return undefined
+  if (agentColors.has(type)) return agentColors.get(type)
+  let color: string | undefined
+  try {
+    const home = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE')) || ''
+    const [plugin, name] = type.includes(':') ? type.split(':', 2) : ['', type]
+    const paths: string[] = []
+    if (plugin && home) {
+      const installed = JSON.parse(await $.fs.read(`${home}/.claude/plugins/installed_plugins.json`)) as {
+        plugins?: Record<string, { installPath?: string }[]>
+      }
+      for (const [key, installs] of Object.entries(installed.plugins ?? {})) {
+        if (key.split('@')[0] !== plugin) continue
+        for (const i of installs) if (i.installPath) paths.push(`${i.installPath}/agents/${name}.md`)
+      }
+    } else {
+      paths.push(`.claude/agents/${name}.md`)
+      if (home) paths.push(`${home}/.claude/agents/${name}.md`)
+    }
+    for (const path of paths) {
+      if (!(await $.fs.exists(path))) continue
+      color = frontColor(await $.fs.read(path, { length: 4096 }))
+      if (color) break
+    }
+  } catch {
+    // No definition to read (a built-in, a moved install): the row keeps the tier's grey.
+    color = undefined
+  }
+  agentColors.set(type, color)
+  return color
+}
+
 const TIER_MODEL: Record<string, [model: string, effort: string]> = {
   fable: ['Fable', 'high'],
   heavy: ['Opus', 'xhigh'],
@@ -696,7 +753,7 @@ const ctxOf = (a: AgentRun): number => (a.contextMax ? Math.min(100, Math.round(
 const agentSvg = (W: number, a: AgentRun, at: number): string => {
   const s = tr()
   const tier = tierOf(a.type)
-  const color = colorOf(tier)
+  const color = runColor(a)
   const ctx = ctxOf(a)
   const textW = W - 42 - 22
   const meta = [runModel(a)]
@@ -742,8 +799,8 @@ ${statusMark(mx(W, W - 8), 16, 'planned', color)}
 
 const compactSvg = (W: number, list: AgentRun[], planned: Planned[], t: ReturnType<typeof totals>): string => {
   const icons = [
-    ...list.filter(a => a.status === 'running').map(a => ({ k: costumeOf(a.type), c: colorOf(tierOf(a.type)), s: 'running', dim: false })),
-    ...list.filter(a => a.status !== 'running').map(a => ({ k: costumeOf(a.type), c: colorOf(tierOf(a.type)), s: a.status, dim: false })),
+    ...list.filter(a => a.status === 'running').map(a => ({ k: costumeOf(a.type), c: runColor(a), s: 'running', dim: false })),
+    ...list.filter(a => a.status !== 'running').map(a => ({ k: costumeOf(a.type), c: runColor(a), s: a.status, dim: false })),
     ...planned.map(p => ({ k: p.tier in TIER_COLOR ? p.tier : 'other', c: colorOf(p.tier), s: 'planned', dim: true })),
   ]
   const fit = Math.max(1, Math.floor((W - 150) / 36))
@@ -928,6 +985,7 @@ export const register: Register = (on, options) => {
     if (started.deny !== undefined) return started
 
     const at = await $.clock.now()
+    const color = await agentColor($, e.subagentType)
     await update($, agents, list => {
       const round = 1 + list.filter(a => norm(a.description) === norm(e.description) && e.description).length
       const run: AgentRun = {
@@ -944,6 +1002,7 @@ export const register: Register = (on, options) => {
         costUsd: 0,
         steps: 0,
         round,
+        ...(color ? { color } : {}),
       }
       return [...list.filter(a => a.id !== run.id), run].slice(-200)
     })
@@ -1118,7 +1177,7 @@ export const register: Register = (on, options) => {
     const barW = Math.max(6, Math.min(20, cols - 34))
     const row = (a: AgentRun) => {
       const tier = tierOf(a.type)
-      const color = colorOf(tier)
+      const color = runColor(a)
       const ctx = ctxOf(a)
       const progress = progressOf(a)
       const model = runModel(a)
@@ -1163,7 +1222,7 @@ export const register: Register = (on, options) => {
         {p.isCompact ? (
           <Text wrap="truncate-end">
             {[...running, ...finished].map(a => (
-              <Text key={a.id} color={colorOf(tierOf(a.type))}>
+              <Text key={a.id} color={runColor(a)}>
                 {STATUS_GLYPH[a.status]}{' '}
               </Text>
             ))}
