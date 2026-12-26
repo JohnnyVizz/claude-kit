@@ -44,6 +44,7 @@ export type Panel = {
   isCompact: boolean
   isDoneCollapsed: boolean
   autoOpenedFor: string
+  autoOpenedForAny: string
 }
 
 declare module 'claude-code' {

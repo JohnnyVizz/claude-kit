@@ -9,6 +9,7 @@ const panel = atom({ plugin: 'savvy-progress', key: 'panel' } as const, {
   isCompact: false,
   isDoneCollapsed: false,
   autoOpenedFor: '',
+  autoOpenedForAny: '',
 })
 const now = atom({ plugin: 'savvy-progress', key: 'now' } as const, 0)
 
@@ -783,10 +784,12 @@ async function togglePane($: EngineInterface): Promise<boolean> {
   return true
 }
 
-async function autoOpen($: EngineInterface, key: string): Promise<void> {
+// Flows and the `any` option each remember their own opening: in one slot, a savvy
+// worker and another subagent taking turns would reopen a panel the person closed.
+async function autoOpen($: EngineInterface, key: string, slot: 'autoOpenedFor' | 'autoOpenedForAny' = 'autoOpenedFor'): Promise<void> {
   const p = await read($, panel)
-  if (p.autoOpenedFor === key) return
-  await update($, panel, prev => ({ ...prev, autoOpenedFor: key }))
+  if (p[slot] === key) return
+  await update($, panel, prev => ({ ...prev, [slot]: key }))
   void $.ui.open({ id: PANE, title: tr().pane })
 }
 
@@ -952,7 +955,7 @@ export const register: Register = (on, options) => {
       const f = await read($, flow)
       await autoOpen($, f && !f.isFinished ? f.title : 'savvy-flow')
     } else if (options.autoOpen === 'any') {
-      await autoOpen($, 'any-agent')
+      await autoOpen($, 'any-agent', 'autoOpenedForAny')
     }
     return started
   })
