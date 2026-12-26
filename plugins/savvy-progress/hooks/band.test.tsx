@@ -31,3 +31,20 @@ test('desktop: the row is still one Svg', async ($, on) => {
   await session($, on)
   expect(await band($, 'desktop')).toEqual({ svg: 1, title: 0, label: 0 })
 })
+
+// Chinese, Japanese and Korean characters take two terminal cells each.
+test('terminal: a CJK title gets a slot as wide as it draws', async ($, on) => {
+  await session($, on)
+  const slot = async (title: string): Promise<unknown> => {
+    await $.tool.call({ tool: 'mcp__savvy-progress__progress', title } as never)
+    const ui = await $.ui.mount({ plugin: 'savvy-progress', surface: 'terminal', ...BAND })
+    const width = (await ui.findAll({ type: 'Box' })).map(box => box.props.width).find(w => w !== undefined)
+    await ui.unmount()
+    return width
+  }
+  // Two more cells for the dot before the title; never more than 30 in all.
+  expect(await slot('Fix login bug')).toBe(13 + 2)
+  expect(await slot('修复登录页面的错误')).toBe(18 + 2)
+  expect(await slot('ログイン v2')).toBe(11 + 2)
+  expect(await slot('修'.repeat(40))).toBe(30)
+})
